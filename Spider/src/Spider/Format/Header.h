@@ -94,6 +94,8 @@ public:
 
   void SetResponseType(const ResponseType &type) { m_Type = type; }
 
+  void SetCookie(const std::string_view &cookie) { m_Cookie = cookie; }
+
   std::string GetHeader();
 
 private:
@@ -105,6 +107,7 @@ private:
   ResponseCode m_Code;
   size_t m_Length;
   ResponseType m_Type;
+  std::string m_Cookie;
 };
 
 } // namespace Spider

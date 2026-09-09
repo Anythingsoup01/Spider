@@ -4,9 +4,17 @@
 namespace Spider {
 
 std::string FormatHeader::GetHeader() {
-  return ResponseCodeToString(m_Code) +
-         "\r\nContent-Length: " + std::to_string(m_Length) + "\r\n" +
-         ResponseTypeToString(m_Type) + "\r\n\r\n";
+  std::stringstream ss;
+  ss << ResponseCodeToString(m_Code) << "\r\n"
+     << "Content-Length: " << std::to_string(m_Length) << "\r\n"
+     << ResponseTypeToString(m_Type) << "\r\n";
+
+  if (!m_Cookie.empty()) {
+    ss << "Set-Cookie: " << m_Cookie << "; Path=/; HttpOnly; SameSite=Strict" << "\r\n";
+  }
+
+  ss << "\r\n\r\n";
+  return ss.str();
 }
 
 std::string FormatHeader::ResponseCodeToString(const ResponseCode &code) {

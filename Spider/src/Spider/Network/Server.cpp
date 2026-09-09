@@ -1,5 +1,5 @@
-#include "spch.h"
 #include "Server.h"
+#include "spch.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -38,7 +38,8 @@ Server::Server(const uint16_t &port)
 
   // Socket Options
   int opt = 1;
-  setsockopt(m_FD, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, (const char *)&opt, sizeof(opt));
+  setsockopt(m_FD, SOL_SOCKET, SO_REUSEADDR | SO_REUSEPORT, (const char *)&opt,
+             sizeof(opt));
 
   int flags = fcntl(m_FD, F_GETFL, 0);
   fcntl(m_FD, F_SETFL, flags | O_NONBLOCK); // Sets the socket to non blocking
@@ -93,43 +94,43 @@ bool Server::AddRoute(const Request &request, const std::string_view &route,
   if (m_Routes.contains(hash)) // Request+Route already exists
     return false;
 
-  Route rt = {
-    .RequestType = request,
-    .RouteString = route.data(),
-    .Method = func,
-    .GenericMethod = nullptr
-  };
+  Route rt = {.RequestType = request,
+              .RouteString = route.data(),
+              .Method = func,
+              .GenericMethod = nullptr};
 
   m_Routes.emplace(std::pair<uint64_t, Route>(hash, rt));
   return true;
 }
 
-bool Server::AddRoute(const Request &request, const std::string_view &existing_route,
+bool Server::AddRoute(const Request &request,
+                      const std::string_view &existing_route,
                       const std::string_view &new_route) {
-  std::string old_stringToHash = RequestToString(request) + existing_route.data();
+  std::string old_stringToHash =
+      RequestToString(request) + existing_route.data();
   uint64_t old_hash = Util::GenerateFNVHash(old_stringToHash);
 
   std::string stringToHash = RequestToString(request) + new_route.data();
   uint64_t hash = Util::GenerateFNVHash(stringToHash);
 
-  if (!m_Routes.contains(old_hash) || m_Routes.contains(hash)) // Request+Route doesn't exist return false
+  if (!m_Routes.contains(old_hash) ||
+      m_Routes.contains(hash)) // Request+Route doesn't exist return false
     return false;
 
   const Route &route = m_Routes[old_hash];
 
-  Route rt = {
-    .RequestType = request,
-    .RouteString = new_route.data(),
-    .Method = route.Method,
-    .FilePath = route.FilePath,
-    .GenericMethod = route.GenericMethod
-  };
+  Route rt = {.RequestType = request,
+              .RouteString = new_route.data(),
+              .Method = route.Method,
+              .FilePath = route.FilePath,
+              .GenericMethod = route.GenericMethod};
 
   m_Routes.emplace(std::pair<uint64_t, Route>(hash, rt));
   return true;
 }
 
-bool Server::HostFile(const std::filesystem::path &filePath, const std::string &routeOverride) {
+bool Server::HostFile(const std::filesystem::path &filePath,
+                      const std::string &routeOverride) {
   std::string route = "/" + filePath.generic_string();
   if (!routeOverride.empty()) {
     route = routeOverride;
@@ -196,21 +197,24 @@ bool Server::HostFile(const std::filesystem::path &filePath, const std::string &
   return true;
 }
 
-void Server::SetResourceDirectory(const std::filesystem::path &path, const bool &loadAllFiles) {
+void Server::SetResourceDirectory(const std::filesystem::path &path,
+                                  const bool &loadAllFiles) {
   if (m_ResourceDirectory == path || path.empty())
     return;
 
   m_ResourceDirectory = path;
   m_Routes.clear();
-  
+
   if (!loadAllFiles || !std::filesystem::exists(m_ResourceDirectory))
     return;
 
-  for (const auto &entry : std::filesystem::recursive_directory_iterator(m_ResourceDirectory)) {
+  for (const auto &entry :
+       std::filesystem::recursive_directory_iterator(m_ResourceDirectory)) {
     if (entry.is_directory())
       continue;
 
-    std::filesystem::path relPath = std::filesystem::relative(entry.path(), m_ResourceDirectory);
+    std::filesystem::path relPath =
+        std::filesystem::relative(entry.path(), m_ResourceDirectory);
 
     if (relPath.filename() == "index.html") { // Root
       HostFile(relPath, "/");
@@ -220,10 +224,10 @@ void Server::SetResourceDirectory(const std::filesystem::path &path, const bool 
   }
 }
 
-
-void Server::SetHeader(const ResponseCode &code, const ResponseType &type) {
+void Server::SetHeader(const ResponseCode &code, const ResponseType &type, const std::string_view &cookie) {
   m_Header.SetResponseCode(code);
   m_Header.SetResponseType(type);
+  m_Header.SetCookie(cookie);
 }
 
 std::string Server::ReadFullRequest(const int &fd) {
@@ -261,6 +265,25 @@ std::string Server::ReadFullRequest(const int &fd) {
   return full_request;
 }
 
+std::unordered_map<std::string, std::string>
+Server::ParseCookies(const std::string_view &requestStr) {
+  std::unordered_map<std::string, std::string> cookies;
+  std::stringstream ss(requestStr.data());
+  std::string item;
+
+  while (std::getline(ss, item, ';')) {
+    size_t eqPos = item.find('=');
+    if (eqPos != std::string::npos) {
+      // Trim leading spaces
+      size_t start = item.find_first_not_of(" ");
+      std::string key = item.substr(start, eqPos - start);
+      std::string value = item.substr(eqPos + 1);
+      cookies[key] = value;
+    }
+  }
+  return cookies;
+}
+
 void Server::ProcessRequest(const int &fd) {
   std::string requestStr = ReadFullRequest(fd);
 
@@ -285,11 +308,38 @@ void Server::ProcessRequest(const int &fd) {
     return;
   }
 
-  currPos = requestStr.find("\r\n\r\n", spacePos); // This always exists
-  std::string jsonData = requestStr.substr(currPos + 4);
-  nlohmann::json data = nlohmann::json();
-  if (!jsonData.empty())
-    data = nlohmann::json::parse(jsonData);
+  std::unordered_map<std::string, std::string> cookies;
+  currPos = requestStr.find("Cookie: ", spacePos);
+  if (currPos != std::string::npos) { // Cookies found!
+    currPos += strlen("Cookie: ");
+    size_t nextLine = requestStr.find_first_of("\r\n", currPos);
+    std::string cookieStr = requestStr.substr(currPos, nextLine - currPos);
+    cookies = ParseCookies(cookieStr);
+  }
+
+  nlohmann::json data = nlohmann::json::object();
+
+  currPos = requestStr.find("\r\n\r\n", spacePos);
+  if (currPos != std::string::npos) {
+    std::string jsonData = requestStr.substr(currPos + 4);
+
+    if (!jsonData.empty()) {
+      try {
+        nlohmann::json parsed = nlohmann::json::parse(jsonData);
+        if (parsed.is_object()) {
+          data = parsed;
+        }
+      } catch (const nlohmann::json::parse_error &e) {}
+    }
+  }
+
+  data["_cookies"] = nlohmann::json::object();
+
+  if (!cookies.empty()) {
+    for (const auto &[key, value] : cookies) {
+      data["_cookies"][key] = value;
+    }
+  }
 
   std::string message;
   if (m_Routes[hash].Method) {

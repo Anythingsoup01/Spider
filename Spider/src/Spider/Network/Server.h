@@ -40,7 +40,7 @@ public:
 
   // Sets the header for the next loaded file / payload to tell Spider
   // if there was an error and how to properly load the data
-  void SetHeader(const ResponseCode &code, const ResponseType &type);
+  void SetHeader(const ResponseCode &code, const ResponseType &type, const std::string_view &cookie = std::string()); // TODO: Take an initializer list
 
   // Sets the directory for the resource folder for easy file hosting.
   //  If loadAllFiles is true then it will recursively loop over the resource
@@ -50,6 +50,8 @@ public:
 private:
   // Reads the entire web request until the end
   std::string ReadFullRequest(const int &fd);
+
+  std::unordered_map<std::string, std::string> ParseCookies(const std::string_view &request);
 
   // Processes and calls backend methods if request route is registered
   void ProcessRequest(const int &fd);
