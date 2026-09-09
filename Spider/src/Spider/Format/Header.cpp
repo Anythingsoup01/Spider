@@ -13,7 +13,7 @@ std::string FormatHeader::GetHeader() {
     ss << "Set-Cookie: " << m_Cookie << "; Path=/; HttpOnly; SameSite=Strict" << "\r\n";
   }
 
-  ss << "\r\n\r\n";
+  ss << "\r\n";
   return ss.str();
 }
 
