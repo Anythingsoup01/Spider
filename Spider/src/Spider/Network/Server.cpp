@@ -46,10 +46,37 @@ static ResponseType TypeFromExtension(const std::string &extension) {
   return it != types.end() ? it->second : ResponseType::ApplicationOctetStream;
 }
 
+char DecodeCharacter(const char &in) {
+  if (in >= 'a') return in - 'a' - 'A';
+  else if (in >= 'A') return in - ('A' - 10);
+  else return in - '0';
+}
+
+std::string DecodePercent(const char *in) {
+  char a, b;
+  std::string out;
+  while (*in) {
+    if ((*in == '%') && ((a = in[1]) && (b = in[2]))
+        && (isxdigit(a) && isxdigit(b))) {
+      a = DecodeCharacter(a);
+      b = DecodeCharacter(b);
+      out += (16 * a + b);
+      in += 3;
+    } else if (*in == '+') {
+      out += (" ");
+      in++;
+    } else {
+      out += (*in++);
+    }
+  }
+  return out;
+}
+
 // "a=1&b=2" -> {a: 1, b: 2}
 static std::unordered_map<std::string, std::string> ParseQuery(const std::string &query) {
+  std::string decodedQuery = DecodePercent(query.c_str());
   std::unordered_map<std::string, std::string> result;
-  std::stringstream stream(query);
+  std::stringstream stream(decodedQuery);
   std::string pair;
   while (std::getline(stream, pair, '&')) {
     size_t equals = pair.find('=');
@@ -196,6 +223,7 @@ ResponseCode Server::ReadRequest(const int &fd, HttpRequest &request) {
 
   request.Method = ParseRequest(line.substr(0, firstSpace));
   std::string target = line.substr(firstSpace + 1, secondSpace - firstSpace - 1);
+  target = DecodePercent(target.c_str());
   size_t question = target.find('?');
   request.Path = target.substr(0, question);
   if (question != std::string::npos)

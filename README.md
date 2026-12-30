@@ -151,6 +151,6 @@ Use `-1` for a standalone server. Calling `Update()` in an empty loop uses a ful
 
 ## Roadmap
 
-- [ ] URL decoding
+- [x] URL decoding
 - [ ] Thread pool, to handle requests in parallel
 - [ ] HTTP client, for building wrappers around other web APIs
