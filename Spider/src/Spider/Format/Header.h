@@ -1,5 +1,9 @@
 #pragma once
 
+#include <stdint.h>
+#include <stddef.h>
+#include <string>
+
 namespace Spider {
 
 enum class ResponseCode : uint16_t {
@@ -34,6 +38,7 @@ enum class ResponseCode : uint16_t {
   RequestTimeout = 408,
   Conflict = 409,
   Gone = 410,
+  PayloadTooLarge = 413,
   UnsupportedMediaType = 415,
   UnprocessableEntity = 422,
   TooManyRequests = 429,

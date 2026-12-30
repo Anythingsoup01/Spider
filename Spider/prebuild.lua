@@ -21,14 +21,16 @@ Project = {
 
   filters = {
     {
-      name = "configurations:Debug",
+      type = "configuration",
+      param = "Debug",
       flags = {
         "-O0",
         "-g"
       },
     },
     {
-      name = "configurations:Release",
+      type = "configuration",
+      param = "Release",
       flags = {
         "-O2",
       },

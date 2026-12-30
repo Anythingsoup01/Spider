@@ -1,28 +1,24 @@
-#include "Spider/Format/Header.h"
 #include "Spider/Network/Server.h"
-#include "Spider/File/FileReader.h"
 
-// When using a server outside a class, it must be static to set the headers
-static Spider::Server s_Server(8080);
+using namespace Spider;
 
-std::string SubmissionRoute(const nlohmann::json &data) {
-  s_Server.SetHeader(Spider::ResponseCode::OK, Spider::ResponseType::ApplicationJson);
+HttpResponse SubmissionRoute(const HttpRequest &request) {
+  nlohmann::json data = request.Json();
 
-  std::string user = "NULL";
-  if (data.contains("username")) {
-    user = data["username"];
-  }
+  if (!data.contains("username") || !data["username"].is_string())
+    throw BadRequestError("username is required");
 
-  std::string out = "{\"message\": \"" + user + "\"}";
-
-  return out;
-
+  return HttpResponse::Json({{"message", data["username"]}});
 }
 
-int main(void) {
-  s_Server.SetResourceDirectory("resources", true);
-  s_Server.AddRoute(Spider::Request::Post, "/submission", SubmissionRoute);
-  while (s_Server.IsValid()) {
-    s_Server.Update();
-  }
+int main() {
+  Server server(8080);
+  if (!server.IsValid())
+    return 1;
+
+  server.SetResourceDirectory("resources", true);
+  server.AddRoute(Request::Post, "/submission", SubmissionRoute);
+
+  while (true)
+    server.Update(-1); // sleep until someone connects
 }
