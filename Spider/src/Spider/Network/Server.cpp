@@ -1,6 +1,6 @@
 #include "spch.h" // IWYU pragma: keep
+
 #include "Server.h"
-#include "spch.h"
 
 #include "Spider/File/FileReader.h"
 #include "Spider/Format/HeaderParser.h"
