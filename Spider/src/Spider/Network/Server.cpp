@@ -1,5 +1,9 @@
+#include "spch.h" // IWYU pragma: keep
 #include "Server.h"
 #include "spch.h"
+
+#include "Spider/File/FileReader.h"
+#include "Spider/Format/HeaderParser.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -8,24 +12,54 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
-#include "GenericRoutes.h"
-
 namespace Spider {
 
-namespace Util {
-
-uint64_t GenerateFNVHash(const std::string_view &str) {
-  uint64_t hash = 0xcbf29ce484222325;      // FNV offset basis
-  uint64_t fnv_prime = 0x00000100000001B3; // FNV prime
-
-  for (char c : str) {
-    hash ^= static_cast<uint64_t>(c);
-    hash *= fnv_prime;
-  }
-  return hash;
+static std::string RouteKey(const Request &method, const std::string &path) {
+  return RequestToString(method) + " " + path;
 }
 
-} // namespace Util
+static ResponseType TypeFromExtension(const std::string &extension) {
+  static const std::unordered_map<std::string, ResponseType> types = {
+      {".json", ResponseType::ApplicationJson},
+      {".xml", ResponseType::ApplicationXml},
+      {".pdf", ResponseType::ApplicationPdf},
+      {".zip", ResponseType::ApplicationZip},
+      {".js", ResponseType::ApplicationJavascript},
+      {".txt", ResponseType::TextPlain},
+      {".html", ResponseType::TextHtml},
+      {".htm", ResponseType::TextHtml},
+      {".css", ResponseType::TextCss},
+      {".csv", ResponseType::TextCsv},
+      {".png", ResponseType::ImagePng},
+      {".jpg", ResponseType::ImageJpeg},
+      {".jpeg", ResponseType::ImageJpeg},
+      {".gif", ResponseType::ImageGif},
+      {".svg", ResponseType::ImageSvg},
+      {".webp", ResponseType::ImageWebp},
+      {".ico", ResponseType::ImageIco},
+      {".mp3", ResponseType::AudioMpeg},
+      {".ogg", ResponseType::AudioOgg},
+      {".mp4", ResponseType::VideoMp4},
+      {".webm", ResponseType::VideoWebm},
+  };
+  auto it = types.find(extension);
+  return it != types.end() ? it->second : ResponseType::ApplicationOctetStream;
+}
+
+// "a=1&b=2" -> {a: 1, b: 2}
+static std::unordered_map<std::string, std::string> ParseQuery(const std::string &query) {
+  std::unordered_map<std::string, std::string> result;
+  std::stringstream stream(query);
+  std::string pair;
+  while (std::getline(stream, pair, '&')) {
+    size_t equals = pair.find('=');
+    if (equals == std::string::npos)
+      result[pair] = "";
+    else
+      result[pair.substr(0, equals)] = pair.substr(equals + 1);
+  }
+  return result;
+}
 
 Server::Server(const uint16_t &port)
     : m_ResourceDirectory(std::filesystem::current_path()) {
@@ -67,20 +101,19 @@ Server::~Server() {
   }
 }
 
-void Server::Update() {
+void Server::Update(int timeoutMs) {
   pollfd pfd;
   pfd.fd = m_FD;
   pfd.events = POLLIN;
   pfd.revents = 0;
 
-  int ret = poll(&pfd, 1, 0);
+  int ret = poll(&pfd, 1, timeoutMs);
 
   if (ret > 0 && (pfd.revents & POLLIN)) {
     int client_fd = accept(m_FD, nullptr, nullptr);
     if (client_fd >= 0) {
-      // int flags = fcntl(client_fd, F_GETFL, 0);
-      // fcntl(client_fd, F_SETFL, flags | O_NONBLOCK);
-
+      timeval timeout{.tv_sec = 2, .tv_usec = 0};
+      setsockopt(client_fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
       ProcessRequest(client_fd);
     }
   }
@@ -88,113 +121,20 @@ void Server::Update() {
 
 bool Server::AddRoute(const Request &request, const std::string_view &route,
                       const RouteFunc &func) {
-  std::string stringToHash = RequestToString(request) + route.data();
-  uint64_t hash = Util::GenerateFNVHash(stringToHash);
-
-  if (m_Routes.contains(hash)) // Request+Route already exists
-    return false;
-
-  Route rt = {.RequestType = request,
-              .RouteString = route.data(),
-              .Method = func,
-              .GenericMethod = nullptr};
-
-  m_Routes.emplace(std::pair<uint64_t, Route>(hash, rt));
-  return true;
+  // emplace returns false in .second if the route already exists
+  return m_Routes.emplace(RouteKey(request, std::string(route)), func).second;
 }
 
-bool Server::AddRoute(const Request &request,
-                      const std::string_view &existing_route,
-                      const std::string_view &new_route) {
-  std::string old_stringToHash =
-      RequestToString(request) + existing_route.data();
-  uint64_t old_hash = Util::GenerateFNVHash(old_stringToHash);
+bool Server::HostFile(const std::filesystem::path &filePath, const std::string &routeOverride) {
+  std::string route = routeOverride.empty() ? "/" + filePath.generic_string() : routeOverride;
+  std::filesystem::path fullPath = m_ResourceDirectory / filePath;
+  ResponseType type = TypeFromExtension(filePath.extension().string());
 
-  std::string stringToHash = RequestToString(request) + new_route.data();
-  uint64_t hash = Util::GenerateFNVHash(stringToHash);
-
-  if (!m_Routes.contains(old_hash) ||
-      m_Routes.contains(hash)) // Request+Route doesn't exist return false
-    return false;
-
-  const Route &route = m_Routes[old_hash];
-
-  Route rt = {.RequestType = request,
-              .RouteString = new_route.data(),
-              .Method = route.Method,
-              .FilePath = route.FilePath,
-              .GenericMethod = route.GenericMethod};
-
-  m_Routes.emplace(std::pair<uint64_t, Route>(hash, rt));
-  return true;
-}
-
-bool Server::HostFile(const std::filesystem::path &filePath,
-                      const std::string &routeOverride) {
-  std::string route = "/" + filePath.generic_string();
-  if (!routeOverride.empty()) {
-    route = routeOverride;
-  }
-  std::string stringToHash = RequestToString(Request::Get) + route.data();
-  uint64_t hash = Util::GenerateFNVHash(stringToHash);
-
-  if (m_Routes.contains(hash)) // Request+Route already exists
-    return false;
-
-  Route rt;
-  rt.RequestType = Request::Get;
-  rt.RouteString = route;
-  rt.Method = nullptr;
-  rt.FilePath = m_ResourceDirectory / filePath;
-
-  std::string extension = filePath.extension().string();
-  if (extension == ".json") {
-    rt.GenericMethod = GenericApplicationJson;
-  } else if (extension == ".xml") {
-    rt.GenericMethod = GenericApplicationXml;
-  } else if (extension == ".urlencoded") {
-    rt.GenericMethod = GenericApplicationFormUrlEncoded;
-  } else if (extension == ".bin" || extension == ".exe" ||
-             extension == ".dat") {
-    rt.GenericMethod = GenericApplicationOctetStream;
-  } else if (extension == ".pdf") {
-    rt.GenericMethod = GenericApplicationPdf;
-  } else if (extension == ".zip") {
-    rt.GenericMethod = GenericApplicationZip;
-  } else if (extension == ".js") {
-    rt.GenericMethod = GenericApplicationJavascript;
-  } else if (extension == ".txt") {
-    rt.GenericMethod = GenericTextPlain;
-  } else if (extension == ".html" || extension == ".htm") {
-    rt.GenericMethod = GenericTextHtml;
-  } else if (extension == ".css") {
-    rt.GenericMethod = GenericTextCss;
-  } else if (extension == ".csv") {
-    rt.GenericMethod = GenericTextCsv;
-  } else if (extension == ".png") {
-    rt.GenericMethod = GenericImagePng;
-  } else if (extension == ".jpg" || extension == ".jpeg") {
-    rt.GenericMethod = GenericImageJpeg;
-  } else if (extension == ".gif") {
-    rt.GenericMethod = GenericImageGif;
-  } else if (extension == ".svg") {
-    rt.GenericMethod = GenericImageSvg;
-  } else if (extension == ".webp") {
-    rt.GenericMethod = GenericImageWebp;
-  } else if (extension == ".ico") {
-    rt.GenericMethod = GenericImageIco;
-  } else if (extension == ".mp3") {
-    rt.GenericMethod = GenericAudioMpeg;
-  } else if (extension == ".ogg") {
-    rt.GenericMethod = GenericAudioOgg;
-  } else if (extension == ".mp4") {
-    rt.GenericMethod = GenericVideoMp4;
-  } else if (extension == ".webm") {
-    rt.GenericMethod = GenericVideoWebm;
-  }
-
-  m_Routes.emplace(std::pair<uint64_t, Route>(hash, rt));
-  return true;
+  return AddRoute(Request::Get, route, [fullPath, type](const HttpRequest &) {
+    if (!std::filesystem::exists(fullPath))
+      return HttpResponse::Text("Page Not Found", ResponseCode::NotFound);
+    return HttpResponse{ResponseCode::OK, type, ReadFile(fullPath)};
+  });
 }
 
 void Server::SetResourceDirectory(const std::filesystem::path &path,
@@ -224,135 +164,104 @@ void Server::SetResourceDirectory(const std::filesystem::path &path,
   }
 }
 
-void Server::SetHeader(const ResponseCode &code, const ResponseType &type, const std::string_view &cookie) {
-  m_Header.SetResponseCode(code);
-  m_Header.SetResponseType(type);
-  m_Header.SetCookie(cookie);
-}
 
-std::string Server::ReadFullRequest(const int &fd) {
-  std::string full_request;
+
+ResponseCode Server::ReadRequest(const int &fd, HttpRequest &request) {
+  // New payload constraints
+  constexpr size_t maxHeaderSize = 16 * 1024;
+  constexpr size_t maxBodySize = 10 * 1024 * 1024;
   char buffer[4096];
-  ssize_t bytes_received;
+  std::string raw;
 
-  bytes_received = read(fd, buffer, sizeof(buffer));
-  if (bytes_received <= 0)
-    return "";
+  // Read until the '\r\n\r\n' block at the end of header payload
+  size_t header_end;
 
-  full_request.append(buffer, bytes_received);
+  while ((header_end = raw.find("\r\n\r\n")) == std::string::npos) {
+    if (raw.size() > maxHeaderSize)
+      return ResponseCode::BadRequest;
 
-  size_t header_end = full_request.find("\r\n\r\n");
-
-  size_t content_length = 0;
-  size_t cl_pos = full_request.find("Content-Length: ");
-  if (cl_pos != std::string::npos) {
-    content_length = std::stoi(full_request.substr(cl_pos + 16));
-  }
-
-  size_t body_already_read = (header_end != std::string::npos)
-                                 ? (full_request.length() - (header_end + 4))
-                                 : 0;
-
-  while (body_already_read < content_length) {
-    bytes_received = read(fd, buffer, sizeof(buffer));
+    ssize_t bytes_received = read(fd, buffer, sizeof(buffer));
     if (bytes_received <= 0)
-      break;
+      return ResponseCode::Unknown;
 
-    full_request.append(buffer, bytes_received);
-    body_already_read += bytes_received;
+    raw.append(buffer, bytes_received);
   }
 
-  return full_request;
+  // parse request and path "GET /path?query HTTP/1.1"
+  std::string line = raw.substr(0, raw.find("\r\n"));
+  size_t firstSpace = line.find(' ');
+  size_t secondSpace = line.find(' ', firstSpace + 1);
+  if (firstSpace == std::string::npos || secondSpace == std::string::npos)
+    return ResponseCode::BadRequest;
+
+  request.Method = ParseRequest(line.substr(0, firstSpace));
+  std::string target = line.substr(firstSpace + 1, secondSpace - firstSpace - 1);
+  size_t question = target.find('?');
+  request.Path = target.substr(0, question);
+  if (question != std::string::npos)
+    request.Query = ParseQuery(target.substr(question + 1));
+
+  // Work out length of body
+  request.Headers = ParseHeaders(std::string_view(raw).substr(0, header_end));
+  std::optional<size_t> content_length = GetContentLength(request.Headers);
+  if (!content_length)
+    return ResponseCode::BadRequest;
+  if (*content_length > maxBodySize)
+    return ResponseCode::PayloadTooLarge;
+
+  // Read rest of body
+  request.Body = raw.substr(header_end + 4);
+  while (request.Body.size() < *content_length) {
+    ssize_t bytes_received = read(fd, buffer, sizeof(buffer));
+    if (bytes_received <= 0)
+      return ResponseCode::Unknown;
+    request.Body.append(buffer, bytes_received);
+  }
+  request.Body.resize(*content_length); // drop anything after the body
+
+  return ResponseCode::OK;
 }
 
-std::unordered_map<std::string, std::string>
-Server::ParseCookies(const std::string_view &requestStr) {
-  std::unordered_map<std::string, std::string> cookies;
-  std::stringstream ss(requestStr.data());
-  std::string item;
+void Server::SendResponse(const int &fd, const HttpResponse &response) {
+  FormatHeader header;
+  header.SetResponseCode(response.Code);
+  header.SetResponseType(response.Type);
+  header.SetResponseLength(response.Body.size());
 
-  while (std::getline(ss, item, ';')) {
-    size_t eqPos = item.find('=');
-    if (eqPos != std::string::npos) {
-      // Trim leading spaces
-      size_t start = item.find_first_not_of(" ");
-      std::string key = item.substr(start, eqPos - start);
-      std::string value = item.substr(eqPos + 1);
-      cookies[key] = value;
-    }
-  }
-  return cookies;
+  std::string data = "HTTP/1.1 " + header.GetHeader() + response.Body;
+  send(fd, data.c_str(), data.size(), MSG_NOSIGNAL);
+  close(fd);
 }
 
 void Server::ProcessRequest(const int &fd) {
-  std::string requestStr = ReadFullRequest(fd);
+  HttpRequest request;
+  ResponseCode result = ReadRequest(fd, request);
 
-  if (requestStr.length() <= 0)
+  if (result == ResponseCode::Unknown) {
+    close(fd); // client left, nobody to answer
     return;
-
-  size_t spacePos = requestStr.find_first_of(" ");
-  std::string requestTypeStr = requestStr.substr(0, spacePos);
-
-  size_t currPos = spacePos + 1;
-  spacePos = requestStr.find_first_of(" ", currPos);
-  std::string routeStr = requestStr.substr(currPos, spacePos - currPos);
-
-  uint64_t hash = Util::GenerateFNVHash(requestTypeStr + routeStr);
-  if (!m_Routes.contains(hash)) {
-    std::string message = "Page Not Found";
-    SetHeader(ResponseCode::NotFound, ResponseType::TextPlain);
-    m_Header.SetResponseLength(message.length());
-    std::string response = "HTTP/1.1 " + m_Header.GetHeader() + message;
-    send(fd, response.c_str(), response.size(), 0);
-    close(fd);
+  }
+  if (result != ResponseCode::OK) {
+    SendResponse(fd, HttpResponse::Text("Invalid Request", result));
     return;
   }
 
-  std::unordered_map<std::string, std::string> cookies;
-  currPos = requestStr.find("Cookie: ", spacePos);
-  if (currPos != std::string::npos) { // Cookies found!
-    currPos += strlen("Cookie: ");
-    size_t nextLine = requestStr.find_first_of("\r\n", currPos);
-    std::string cookieStr = requestStr.substr(currPos, nextLine - currPos);
-    cookies = ParseCookies(cookieStr);
+  auto it = m_Routes.find(RouteKey(request.Method, request.Path));
+  if (it == m_Routes.end()) {
+    SendResponse(fd, HttpResponse::Text("Page Not Found", ResponseCode::NotFound));
+    return;
   }
 
-  nlohmann::json data = nlohmann::json::object();
-
-  currPos = requestStr.find("\r\n\r\n", spacePos);
-  if (currPos != std::string::npos) {
-    std::string jsonData = requestStr.substr(currPos + 4);
-
-    if (!jsonData.empty()) {
-      try {
-        nlohmann::json parsed = nlohmann::json::parse(jsonData);
-        if (parsed.is_object()) {
-          data = parsed;
-        }
-      } catch (const nlohmann::json::parse_error &e) {}
-    }
+  HttpResponse response;
+  try {
+    response = it->second(request);
+  } catch (const BadRequestError &e) {
+    response = HttpResponse::Text(e.what(), ResponseCode::BadRequest);
+  } catch (const std::exception &e) {
+    std::cerr << "Route " << request.Path << " failed: " << e.what() << "\n";
+    response = HttpResponse::Text("Internal Server Error", ResponseCode::InternalServerError);
   }
-
-  data["_cookies"] = nlohmann::json::object();
-
-  if (!cookies.empty()) {
-    for (const auto &[key, value] : cookies) {
-      data["_cookies"][key] = value;
-    }
-  }
-
-  std::string message;
-  if (m_Routes[hash].Method) {
-    message = m_Routes[hash].Method(data);
-  } else {
-    message = m_Routes[hash].GenericMethod(this, m_Routes[hash].FilePath);
-  }
-  m_Header.SetResponseLength(message.size());
-
-  std::string response = "HTTP/1.1 " + m_Header.GetHeader() + message;
-
-  send(fd, response.c_str(), response.size(), 0);
-  close(fd);
+  SendResponse(fd, response);
 }
 
 } // namespace Spider

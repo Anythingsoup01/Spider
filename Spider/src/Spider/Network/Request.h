@@ -1,5 +1,8 @@
 #pragma once
 
+#include <stdint.h>
+#include <string>
+
 namespace Spider {
 
 enum class Request : uint8_t {

@@ -1,16 +1,12 @@
 #pragma once
 
-#include <nlohmann/json.hpp>
-
-#include "Request.h"
-#include "Spider/Format/Header.h"
+#include "Http.h"
 
 namespace Spider {
 
 class Server;
 
-using RouteFunc = std::function<std::string(const nlohmann::json &)>;
-using GenericRouteFunc = std::function<std::string(Server *, const std::filesystem::path &)>;
+using RouteFunc = std::function<HttpResponse(const HttpRequest &)>;
 
 class Server {
 public:
@@ -25,7 +21,7 @@ public:
   const bool &IsValid() const { return m_IsValid; }
 
   // Polls the server for connections and requests
-  void Update();
+  void Update(int timeoutMs = 0);
 
   // Adds a route to the server for web requests
   bool AddRoute(const Request &request, const std::string_view &route, const RouteFunc &func);
@@ -38,40 +34,28 @@ public:
   //  use the relative path from the resource path.
   bool HostFile(const std::filesystem::path &filePath, const std::string &routeOverride = std::string());
 
-  // Sets the header for the next loaded file / payload to tell Spider
-  // if there was an error and how to properly load the data
-  void SetHeader(const ResponseCode &code, const ResponseType &type, const std::string_view &cookie = std::string()); // TODO: Take an initializer list
-
   // Sets the directory for the resource folder for easy file hosting.
   //  If loadAllFiles is true then it will recursively loop over the resource
   //  directory and host the files. This will also locate the index.html
   //  file and set it as the root route '/'
   void SetResourceDirectory(const std::filesystem::path &path, const bool &loadAllFiles);
 private:
-  // Reads the entire web request until the end
-  std::string ReadFullRequest(const int &fd);
-
-  std::unordered_map<std::string, std::string> ParseCookies(const std::string_view &request);
-
-  // Processes and calls backend methods if request route is registered
-  void ProcessRequest(const int &fd);
 private:
-  struct Route {
-    Request RequestType;
-    std::string RouteString;
-    RouteFunc Method;
+  // Reads and parses one request. Anything but OK means it failed.
+  ResponseCode ReadRequest(const int &fd, HttpRequest &request);
 
-    std::filesystem::path FilePath; // Used in conjunction with GenericMethod | NOT USED FOR ANYTHING ELSE
-    GenericRouteFunc GenericMethod;
-  };
+  // Finds and runs the matching route
+  void ProcessRequest(const int &fd);
+
+  // Sends the response and closes the connection
+  void SendResponse(const int &fd, const HttpResponse &response);
+
 private:
   int m_FD = -1;
   bool m_IsValid = false;
   std::filesystem::path m_ResourceDirectory;
 
-  FormatHeader m_Header;
-
-  std::unordered_map<uint64_t, Route> m_Routes;
+  std::unordered_map<std::string, RouteFunc> m_Routes;
 };
 
 }
