@@ -1,5 +1,5 @@
 Project = {
-  name = "spider",
+  name = "spider-core",
   kind = "StaticLib",
   language = "C++",
   dialect = "23",

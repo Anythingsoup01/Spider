@@ -7,5 +7,7 @@ endif()
 
 add_subdirectory(Spider)
 
+add_subdirectory(Server)
+
 add_subdirectory(test)
 

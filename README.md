@@ -147,7 +147,6 @@ Use `-1` for a standalone server. Calling `Update()` in an empty loop uses a ful
 - Handles one request at a time, so a slow route or client holds up the others
 - No HTTPS
 - Request bodies are limited to 10 MB and headers to about 16 KB
-- URLs aren't decoded yet, so files with spaces in their names can't be reached
 
 ## Roadmap
 

@@ -7,14 +7,14 @@ main.cpp
 )
 
 target_include_directories(webtest PRIVATE
-${PROJECT_SOURCE_DIR}/Spider/src
+${PROJECT_SOURCE_DIR}/Server/src
 )
 
 target_link_libraries(webtest
-spider
+spider-server
 )
 
-target_include_directories(webtest PRIVATE $<TARGET_PROPERTY:spider,INCLUDE_DIRECTORIES>)
+target_include_directories(webtest PRIVATE $<TARGET_PROPERTY:spider-server,INCLUDE_DIRECTORIES>)
 
 target_compile_options(webtest PRIVATE
 $<$<COMPILE_LANGUAGE:C,CXX>:-Wall>

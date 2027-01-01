@@ -9,7 +9,7 @@ Project = {
   },
 
   includedirs = {
-    "${WORKSPACEDIR}/Spider/src",
+    "${WORKSPACEDIR}/Server/src",
   },
 
   flags = {
@@ -36,6 +36,6 @@ Project = {
   },
 
   links = {
-    "spider"
+    "spider-server"
   }
 }

@@ -3,4 +3,5 @@ Workspace = {
 }
 
 External = "Spider"
+External = "Server"
 External = "test"
